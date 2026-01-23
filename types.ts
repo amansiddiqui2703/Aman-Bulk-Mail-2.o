@@ -2,23 +2,25 @@
 export interface EmailAccount {
   id: string;
   email: string;
-  provider: 'gmail' | 'smtp' | 'emailjs' | 'gas';
+  provider: 'gmail' | 'smtp' | 'emailjs' | 'gas' | 'local-node' | 'simulation';
   name: string;
   apiKey?: string; 
   serviceId?: string;
   templateId?: string;
-  relayUrl?: string; // For Google Apps Script
+  relayUrl?: string; // For GAS or Local Node
+  smtpHost?: string;
+  smtpPort?: number;
+  smtpUser?: string;
+  smtpPass?: string;
 }
 
 export interface FollowUpStep {
   id: string;
   delayDays: number;
-  preferredTime?: string; 
   subject: string;
   body: string;
 }
 
-// Added EmailSettings interface to fix missing export error
 export interface EmailSettings {
   delay: number;
   subject: string;
@@ -26,42 +28,34 @@ export interface EmailSettings {
   bcc: string;
   scheduledTime?: Date;
   followUps: FollowUpStep[];
-}
-
-// Added EmailTemplate interface to fix missing export error
-export interface EmailTemplate {
-  id: string;
-  name: string;
-  content: string;
-  timestamp: number;
+  rotationMode?: 'single' | 'round-robin';
+  campaignType: 'new' | 'reply';
+  unsubscribeLink?: string;
+  includeUnsubscribe: boolean;
+  trackingEnabled: boolean;
 }
 
 export interface Contact {
+  id: string; 
   email: string;
   name?: string;
   firstName?: string;
   lastName?: string;
   company?: string;
   website?: string;
+  icebreaker?: string; 
   country?: string;
   timezone?: string;
-  status?: 'pending' | 'sent' | 'failed' | 'suppressed';
+  bounceCount?: number;
+  status?: 'pending' | 'sent' | 'failed' | 'suppressed' | 'unsubscribed';
   lastSent?: number;
   threadId?: string; 
+  lastMessageId?: string; 
   sequenceStep?: number;
   isReplied?: boolean;
-  repliedAt?: number;
   isBounced?: boolean;
   bounceType?: 'hard' | 'soft' | 'none';
-  bounceCount?: number;
-  isUnsubscribed?: boolean;
   openCount?: number;
-  firstOpenedAt?: number;
-  lastOpenedAt?: number;
-  ipAddress?: string;
-  deviceType?: string;
-  emailClient?: string;
-  isSuppressed?: boolean;
 }
 
 export interface CampaignStats {
@@ -73,6 +67,13 @@ export interface CampaignStats {
   replies: number;
   bounces: number;
   timestamp: number;
+}
+
+export interface EmailTemplate {
+  id: string;
+  name: string;
+  subject: string;
+  content: string;
 }
 
 export type EditorMode = 'manual' | 'html';

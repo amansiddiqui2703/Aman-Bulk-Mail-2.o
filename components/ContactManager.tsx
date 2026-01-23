@@ -1,6 +1,5 @@
-
 import React, { useState } from 'react';
-import { Users, Upload, UserPlus, Trash2, Mail, CheckCircle2, Zap, Send, Plus, Layers, Ban } from 'lucide-react';
+import { Users, Upload, UserPlus, Trash2, Mail, CheckCircle2, Zap, Send, Plus, Layers, Ban, Fingerprint, RefreshCcw } from 'lucide-react';
 import { Contact } from '../types';
 
 interface ContactManagerProps {
@@ -12,6 +11,8 @@ interface ContactManagerProps {
 const ContactManager: React.FC<ContactManagerProps> = ({ contacts, setContacts, onZap }) => {
   const [singleEmail, setSingleEmail] = useState('');
   const [singleName, setSingleName] = useState('');
+
+  const generateId = () => `LD-${Math.random().toString(36).substr(2, 5).toUpperCase()}`;
 
   const isGlobalSuppressed = (email: string) => {
     const list = JSON.parse(localStorage.getItem('gm_suppressed') || '[]');
@@ -25,14 +26,40 @@ const ContactManager: React.FC<ContactManagerProps> = ({ contacts, setContacts, 
       reader.onload = (event) => {
         const text = event.target?.result as string;
         const rows = text.split('\n');
+        
+        // Create a map of existing contacts for smart merging
+        // Explicitly type the Map to ensure TS understands the key/value types, preventing 'unknown' inference
+        const existingMap = new Map<string, Contact>(
+          contacts.map(c => [c.email.toLowerCase(), c] as [string, Contact])
+        );
+        
         const newContacts: Contact[] = rows
           .map(row => {
             const parts = row.split(',').map(s => s?.trim());
-            return { email: parts[0], name: parts[1], sequenceStep: 0 };
+            const email = parts[0]?.toLowerCase();
+            const name = parts[1];
+            
+            if (!email || !email.includes('@')) return null;
+
+            // Merge Logic: If email exists, keep the ID and lastMessageId (for threading), update name/status
+            const existing = existingMap.get(email);
+            
+            return { 
+              email, 
+              name, 
+              sequenceStep: 0,
+              id: existing ? existing.id : generateId(), 
+              lastMessageId: existing ? existing.lastMessageId : undefined, 
+              status: existing ? existing.status : 'pending',
+              openCount: existing ? existing.openCount : 0
+            } as Contact;
           })
-          .filter(c => c.email && c.email.includes('@'));
+          .filter((c): c is Contact => c !== null);
         
-        setContacts([...contacts, ...newContacts]);
+        // Filter out the old versions of these contacts from the main state and append the new/merged ones
+        const otherContacts = contacts.filter(c => !newContacts.find(nc => nc.email === c.email));
+        
+        setContacts([...otherContacts, ...newContacts]);
       };
       reader.readAsText(file);
     }
@@ -40,10 +67,29 @@ const ContactManager: React.FC<ContactManagerProps> = ({ contacts, setContacts, 
 
   const addSingle = () => {
     if (!singleEmail.includes('@')) return alert("Enter a valid email");
-    setContacts([{ email: singleEmail, name: singleName, status: 'pending', sequenceStep: 0 }, ...contacts]);
+    // Check if exists
+    const exists = contacts.find(c => c.email === singleEmail.toLowerCase());
+    if (exists) {
+      alert("Lead already exists. Details updated.");
+      setContacts(contacts.map(c => c.email === singleEmail.toLowerCase() ? { ...c, name: singleName } : c));
+    } else {
+      setContacts([{ 
+        id: generateId(),
+        email: singleEmail, 
+        name: singleName, 
+        status: 'pending', 
+        sequenceStep: 0 
+      }, ...contacts]);
+    }
     setSingleEmail('');
     setSingleName('');
   };
+
+  const clearDatabase = () => {
+    if(window.confirm("Are you sure? This will wipe the local database.")) {
+      setContacts([]);
+    }
+  }
 
   return (
     <div className="space-y-6 animate-in fade-in duration-500 pb-20">
@@ -78,7 +124,7 @@ const ContactManager: React.FC<ContactManagerProps> = ({ contacts, setContacts, 
             <div className="bg-white p-5 rounded-full mb-4 group-hover:scale-110 transition-transform shadow-sm">
               <Upload size={32} className="text-slate-400 group-hover:text-indigo-600" />
             </div>
-            <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Drop CSV File Here</p>
+            <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Merge / Upload CSV</p>
           </div>
         </div>
       </div>
@@ -94,6 +140,9 @@ const ContactManager: React.FC<ContactManagerProps> = ({ contacts, setContacts, 
               <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">{contacts.length} Total Targets</p>
             </div>
           </div>
+          <button onClick={clearDatabase} className="text-[10px] font-black text-rose-300 hover:text-rose-500 uppercase tracking-widest flex items-center gap-2">
+            <Trash2 size={12}/> Wipe DB
+          </button>
         </div>
         <div className="max-h-[600px] overflow-y-auto overflow-x-hidden no-scrollbar">
           {contacts.length === 0 ? (
@@ -105,7 +154,7 @@ const ContactManager: React.FC<ContactManagerProps> = ({ contacts, setContacts, 
             <table className="w-full text-left">
               <thead className="bg-slate-50 border-b border-slate-100 text-[10px] text-slate-400 uppercase font-black tracking-widest sticky top-0 z-10 backdrop-blur-md">
                 <tr>
-                  <th className="px-10 py-5">Recipient</th>
+                  <th className="px-10 py-5">Approach ID / Lead</th>
                   <th className="px-10 py-5">Integrity Status</th>
                   <th className="px-10 py-5 text-right">Actions</th>
                 </tr>
@@ -114,11 +163,16 @@ const ContactManager: React.FC<ContactManagerProps> = ({ contacts, setContacts, 
                 {contacts.map((contact, idx) => {
                   const suppressed = isGlobalSuppressed(contact.email) || contact.bounceType === 'hard';
                   return (
-                    <tr key={idx} className={`hover:bg-slate-50 group transition-all ${suppressed ? 'opacity-40 grayscale' : ''}`}>
+                    <tr key={contact.id || idx} className={`hover:bg-slate-50 group transition-all ${suppressed ? 'opacity-40 grayscale' : ''}`}>
                       <td className="px-10 py-6">
-                        <div className="flex flex-col">
-                          <span className={`text-sm font-black ${suppressed ? 'line-through text-slate-400' : 'text-slate-800'}`}>{contact.name || 'Anonymous'}</span>
-                          <span className="text-xs font-bold text-indigo-600">{contact.email}</span>
+                        <div className="flex items-center gap-4">
+                          <div className="w-16 h-8 bg-slate-100 rounded-lg flex items-center justify-center text-[9px] font-black text-slate-400 uppercase tracking-wider border border-slate-200">
+                             {contact.id || 'NEW'}
+                          </div>
+                          <div className="flex flex-col">
+                            <span className={`text-sm font-black ${suppressed ? 'line-through text-slate-400' : 'text-slate-800'}`}>{contact.name || 'Anonymous'}</span>
+                            <span className="text-xs font-bold text-indigo-600">{contact.email}</span>
+                          </div>
                         </div>
                       </td>
                       <td className="px-10 py-6">
@@ -129,6 +183,10 @@ const ContactManager: React.FC<ContactManagerProps> = ({ contacts, setContacts, 
                              </div>
                            ) : contact.isReplied ? (
                              <div className="px-4 py-2 bg-emerald-50 text-emerald-600 rounded-xl text-[10px] font-black uppercase border border-emerald-100">Replied</div>
+                           ) : contact.lastMessageId ? (
+                             <div className="px-4 py-2 bg-indigo-50 text-indigo-600 rounded-xl text-[10px] font-black uppercase border border-indigo-100 flex items-center gap-2">
+                               <RefreshCcw size={10} /> Thread Active
+                             </div>
                            ) : (
                              <div className="px-4 py-2 bg-slate-50 text-slate-400 rounded-xl text-[10px] font-black uppercase border border-slate-100">Step {contact.sequenceStep || 0}</div>
                            )}
