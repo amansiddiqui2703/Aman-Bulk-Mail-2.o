@@ -1,4 +1,12 @@
 
+export interface ApiKey {
+  id: string;
+  key: string;
+  label: string;
+  status: 'active' | 'rate-limited' | 'invalid';
+  lastUsed?: number;
+}
+
 export interface EmailAccount {
   id: string;
   email: string;
@@ -7,7 +15,7 @@ export interface EmailAccount {
   apiKey?: string; 
   serviceId?: string;
   templateId?: string;
-  relayUrl?: string; // For GAS or Local Node
+  relayUrl?: string; 
   smtpHost?: string;
   smtpPort?: number;
   smtpUser?: string;
@@ -19,11 +27,14 @@ export interface FollowUpStep {
   delayDays: number;
   subject: string;
   body: string;
+  condition: 'always' | 'not_opened';
 }
 
 export interface EmailSettings {
   delay: number;
   subject: string;
+  subjectB?: string;
+  abTestEnabled: boolean;
   cc: string;
   bcc: string;
   scheduledTime?: Date;
@@ -56,6 +67,14 @@ export interface Contact {
   isBounced?: boolean;
   bounceType?: 'hard' | 'soft' | 'none';
   openCount?: number;
+  clickCount?: number;
+}
+
+export interface DiscoveryResult {
+  website: string;
+  emails: string[];
+  status: 'pending' | 'processing' | 'completed' | 'failed';
+  error?: string;
 }
 
 export interface CampaignStats {

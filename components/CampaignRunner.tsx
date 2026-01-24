@@ -1,26 +1,38 @@
 
 import React, { useState, useEffect, useRef } from 'react';
-import { X, Activity, AlertCircle, Cloud, Zap } from 'lucide-react';
+import { X, Activity, Zap, FastForward, Clock, Laptop, ShieldCheck, AlertCircle, Timer, CheckCircle2, ShieldAlert, Search, Coffee } from 'lucide-react';
 import { Contact, EmailSettings, EmailAccount } from '../types';
 
 interface CampaignRunnerProps {
   contacts: Contact[];
   settings: EmailSettings;
-  account: EmailAccount;
+  accounts: EmailAccount[];
   onClose: (finished?: boolean, updatedContacts?: Contact[]) => void;
-  emailData: { subject: string; body: string }; 
+  emailData: { 
+    subject: string; 
+    subjectB?: string; 
+    abTestEnabled?: boolean; 
+    cc?: string; 
+    bcc?: string; 
+    body: string 
+  }; 
 }
 
-const CampaignRunner: React.FC<CampaignRunnerProps> = ({ contacts: initialContacts, settings, account: primaryAccount, onClose, emailData }) => {
+const CampaignRunner: React.FC<CampaignRunnerProps> = ({ contacts: initialContacts, settings, accounts, onClose, emailData }) => {
   const [contacts] = useState<Contact[]>(initialContacts);
   const [processedContacts, setProcessedContacts] = useState<Contact[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [sentCount, setSentCount] = useState(0);
   const [failedCount, setFailedCount] = useState(0);
   const [isFinished, setIsFinished] = useState(false);
-  const [status, setStatus] = useState<'selecting' | 'running'>('selecting');
-  const [logs, setLogs] = useState<{msg: string, type: string}[]>([]);
+  const [status, setStatus] = useState<'selecting' | 'waiting' | 'running'>('selecting');
+  const [logs, setLogs] = useState<{msg: string, type: 'success' | 'error' | 'info' | 'system' | 'neutral'}[]>([]);
+  const [nextActionIn, setNextActionIn] = useState<number | null>(null);
+  const [scheduledCountdown, setScheduledCountdown] = useState<string>('');
+  
   const timerRef = useRef<any>(null);
+  const countdownIntervalRef = useRef<any>(null);
+  const scheduleIntervalRef = useRef<any>(null);
 
   const resolveSpintax = (text: string) => {
     return text.replace(/\{([^{}]+)\}/g, (_, choices) => {
@@ -29,171 +41,228 @@ const CampaignRunner: React.FC<CampaignRunnerProps> = ({ contacts: initialContac
     });
   };
 
+  const addLog = (msg: string, type: 'success' | 'error' | 'info' | 'system' | 'neutral' = 'info') => {
+    setLogs(prev => [{ msg: `[${new Date().toLocaleTimeString()}] ${msg}`, type }, ...prev.slice(0, 99)]);
+  };
+
+  const applyPlaceholders = (text: string, contact: Contact) => {
+    return text
+      .replace(/\{\{name\}\}/g, contact.name || 'Friend')
+      .replace(/\{\{company\}\}/g, contact.company || 'your organization')
+      .replace(/\{\{website\}\}/g, contact.website || 'your site')
+      .replace(/\{\{icebreaker\}\}/g, contact.icebreaker || "Hope you're having a great week!");
+  };
+
+  const getCurrentAccount = (idx: number): EmailAccount | null => {
+    if (accounts.length === 0) return null;
+    if (settings.rotationMode === 'round-robin') {
+      return accounts[idx % accounts.length];
+    }
+    return accounts[0];
+  };
+
+  useEffect(() => {
+    if (status !== 'waiting') return;
+    const checkSchedule = () => {
+      if (!settings.scheduledTime) {
+        setStatus('running');
+        return;
+      }
+      const now = new Date();
+      const target = new Date(settings.scheduledTime);
+      const diff = target.getTime() - now.getTime();
+      if (diff <= 0) {
+        clearInterval(scheduleIntervalRef.current);
+        addLog("SCHEDULE REACHED: COMMENCING TRANSMISSION", "system");
+        setStatus('running');
+      } else {
+        const h = Math.floor(diff / 3600000);
+        const m = Math.floor((diff % 3600000) / 60000);
+        const s = Math.floor((diff % 60000) / 1000);
+        setScheduledCountdown(`${h}h ${m}m ${s}s`);
+      }
+    };
+    checkSchedule();
+    scheduleIntervalRef.current = setInterval(checkSchedule, 1000);
+    return () => clearInterval(scheduleIntervalRef.current);
+  }, [status, settings.scheduledTime]);
+
   useEffect(() => {
     if (status !== 'running' || isFinished) return;
 
     const runCycle = async () => {
       if (currentIndex >= contacts.length) {
         setIsFinished(true);
+        setNextActionIn(null);
+        addLog("PROTOCOL FINALIZED: ALL NODES COMPLETED", "system");
         return;
       }
 
       const currentContact = contacts[currentIndex];
       const email = currentContact.email.toLowerCase().trim();
+      const currentAccount = getCurrentAccount(currentIndex);
 
-      if (currentContact.isReplied) {
+      if (!currentAccount) {
+        addLog("CRITICAL FAIL: NO ACTIVE TRANSMISSION NODES", "error");
+        setIsFinished(true);
+        return;
+      }
+
+      addLog(`PROCESSING NODE: ${email} VIA [${currentAccount.name}]`, "neutral");
+
+      if (currentContact.status === 'unsubscribed') {
+        addLog(`SKIP: ${email} (UNSUBSCRIBED)`, "info");
         setCurrentIndex(prev => prev + 1);
         return;
       }
 
-      let finalSubject = resolveSpintax(emailData.subject.replace(/\{\{name\}\}/g, currentContact.name || 'Friend'));
-      let rawBody = resolveSpintax(emailData.body.replace(/\{\{name\}\}/g, currentContact.name || 'Friend'));
+      let chosenSubject = emailData.subject;
+      if (emailData.abTestEnabled && emailData.subjectB) {
+        const isB = Math.random() > 0.5;
+        chosenSubject = isB ? emailData.subjectB : emailData.subject;
+        addLog(`A/B TEST: VARIANT ${isB ? 'B' : 'A'} SELECTED`, "info");
+      }
+
+      const finalSubject = applyPlaceholders(resolveSpintax(chosenSubject), currentContact);
+      const finalBody = applyPlaceholders(resolveSpintax(emailData.body), currentContact);
       
-      // REAL ANALYST: Inject Tracking Pixel
-      let finalBody = rawBody;
-      if (primaryAccount.relayUrl && primaryAccount.provider === 'gas') {
-        const trackingUrl = `${primaryAccount.relayUrl}${primaryAccount.relayUrl.includes('?') ? '&' : '?'}type=track&email=${encodeURIComponent(email)}`;
-        const pixelTag = `<img src="${trackingUrl}" width="1" height="1" style="display:none !important;" />`;
-        finalBody += pixelTag;
-      }
-
-      const isReply = settings.campaignType === 'reply';
-      if (isReply && !finalSubject.toLowerCase().startsWith('re:')) {
-        finalSubject = "Re: " + finalSubject;
-      }
-
-      const payload = {
-        to: email, 
-        subject: finalSubject, 
-        body: finalBody, 
-        from_name: primaryAccount.name,
-        cc: settings.cc, 
-        bcc: settings.bcc,
-        threadId: currentContact.threadId
-      };
-
       try {
-        if (primaryAccount.provider === 'gas') {
-          if (!primaryAccount.relayUrl) throw new Error("No Script URL configured.");
-
-          const res = await fetch(primaryAccount.relayUrl, {
+        if (currentAccount.provider === 'gas' && currentAccount.relayUrl) {
+          const res = await fetch(currentAccount.relayUrl, {
             method: 'POST',
-            body: JSON.stringify(payload)
+            body: JSON.stringify({ 
+              to: email, 
+              subject: finalSubject, 
+              body: finalBody, 
+              from_name: currentAccount.name,
+              cc: emailData.cc,
+              bcc: emailData.bcc,
+              threadId: currentContact.threadId,
+              campaignType: settings.campaignType // 'new' or 'reply'
+            })
           });
-
           const result = await res.json();
+          if (result.status === 'error') throw new Error(result.msg);
           
-          const updatedContact = { 
-            ...currentContact, 
-            status: 'sent' as const, 
-            lastSent: Date.now(),
-            threadId: result.threadId || currentContact.threadId
-          };
-
-          setProcessedContacts(prev => [...prev, updatedContact]);
-          setLogs(prev => [{ 
-            msg: `[${new Date().toLocaleTimeString()}] DISPATCHED + PIXEL INJECTED: ${email}`, 
-            type: 'success' 
-          }, ...prev.slice(0, 5)]);
-          setSentCount(prev => prev + 1);
-
-        } else if (primaryAccount.provider === 'simulation') {
-          await new Promise(r => setTimeout(r, 600));
-          setProcessedContacts(prev => [...prev, { ...currentContact, status: 'sent', lastSent: Date.now() }]);
-          setLogs(prev => [{ msg: `[${new Date().toLocaleTimeString()}] SIMULATED OK: ${email}`, type: 'success' }, ...prev.slice(0, 5)]);
-          setSentCount(prev => prev + 1);
-        }
-      } catch (err: any) {
-        if (err.message.includes('Unexpected token') || err.message.includes('fetch')) {
-           setProcessedContacts(prev => [...prev, { ...currentContact, status: 'sent', lastSent: Date.now() }]);
-           setLogs(prev => [{ msg: `[${new Date().toLocaleTimeString()}] DISPATCHED: ${email} (Analyst Linking...)`, type: 'success' }, ...prev.slice(0, 5)]);
-           setSentCount(prev => prev + 1);
+          setProcessedContacts(prev => [...prev, { ...currentContact, status: 'sent', threadId: result.threadId || currentContact.threadId }]);
+          addLog(`SENT: ${email} (RELAY: ${currentAccount.name})`, "success");
         } else {
-           setLogs(prev => [{ msg: `[${new Date().toLocaleTimeString()}] FAIL: ${email} - ${err.message}`, type: 'error' }, ...prev.slice(0, 5)]);
-           setFailedCount(prev => prev + 1);
+          // Simulation or Local Node
+          await new Promise(r => setTimeout(r, 600));
+          setProcessedContacts(prev => [...prev, { ...currentContact, status: 'sent' }]);
+          addLog(`SENT: ${email} (SIMULATED VIA: ${currentAccount.name})`, "success");
         }
+        setSentCount(prev => prev + 1);
+      } catch (err: any) {
+        addLog(`FAIL: ${email} - ${err.message}`, "error");
+        setFailedCount(prev => prev + 1);
       }
 
-      const jitter = (Math.random() * 0.4 + 0.8) * settings.delay * 1000;
-      timerRef.current = setTimeout(() => setCurrentIndex(prev => prev + 1), jitter);
+      if (currentIndex < contacts.length - 1) {
+        const jitterMs = (Math.random() * 0.4 + 0.8) * settings.delay * 1000;
+        const delayInSecs = Math.ceil(jitterMs / 1000);
+        addLog(`COOLDOWN: ${delayInSecs}S BEFORE NEXT TRANSMISSION`, "system");
+        setNextActionIn(delayInSecs);
+        countdownIntervalRef.current = setInterval(() => setNextActionIn(prev => (prev ? prev - 1 : 0)), 1000);
+        timerRef.current = setTimeout(() => {
+          clearInterval(countdownIntervalRef.current);
+          setCurrentIndex(prev => prev + 1);
+        }, jitterMs);
+      } else {
+        setCurrentIndex(prev => prev + 1);
+      }
     };
 
     runCycle();
-    return () => clearTimeout(timerRef.current);
-  }, [currentIndex, status, isFinished, contacts, emailData, primaryAccount, settings]);
+    return () => { clearTimeout(timerRef.current); clearInterval(countdownIntervalRef.current); };
+  }, [currentIndex, status, isFinished, contacts, emailData, accounts, settings]);
 
   const progress = Math.round((currentIndex / contacts.length) * 100) || 0;
+  const activeNode = getCurrentAccount(currentIndex);
 
   return (
     <div className="fixed inset-0 bg-slate-950/90 z-[500] flex items-center justify-center p-4 lg:p-8 backdrop-blur-xl animate-in fade-in duration-300">
-      <div className="bg-white rounded-[40px] w-full max-w-4xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] lg:max-h-[85vh] animate-in zoom-in-95 duration-200">
+      <div className="bg-white rounded-[40px] w-full max-w-5xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] border border-white/10 animate-in zoom-in-95">
         <div className="px-8 py-6 bg-slate-50 border-b border-slate-100 flex justify-between items-center shrink-0">
           <div className="flex items-center gap-4">
-            <div className="w-10 h-10 bg-indigo-600 rounded-xl flex items-center justify-center text-white shadow-xl shadow-indigo-600/20">
-              <Cloud size={20} />
+            <div className="w-12 h-12 bg-indigo-600 rounded-2xl flex items-center justify-center text-white shadow-xl">
+              <Activity size={24} className={status === 'running' && !isFinished ? 'animate-pulse' : ''} />
             </div>
             <div>
-              <h3 className="font-black text-lg text-slate-900 tracking-tight uppercase leading-none">{isFinished ? 'Wave Complete' : 'Deploying Analyst Wave...'}</h3>
-              <p className="text-[8px] font-black text-slate-400 uppercase tracking-widest mt-1.5">Engine: AUTOMINDZ ANALYST v4.0</p>
+              <h3 className="font-black text-xl text-slate-900 tracking-tight uppercase leading-none">Transmission Runner</h3>
+              <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest mt-2 flex items-center gap-2">
+                <FastForward size={10} className="text-indigo-400" /> {settings.campaignType === 'reply' ? 'Same Threaded Reply' : 'New Wave Deployment'}
+              </p>
             </div>
           </div>
-          <button onClick={() => onClose(isFinished, processedContacts)} className="p-2 text-slate-300 hover:text-slate-900 transition-all"><X size={24} /></button>
+          <button onClick={() => onClose(isFinished, processedContacts)} className="p-3 text-slate-300 hover:text-slate-900 transition-all hover:bg-slate-100 rounded-full"><X size={24} /></button>
         </div>
 
         <div className="flex-1 p-8 lg:p-10 space-y-8 overflow-hidden flex flex-col">
           {status === 'selecting' ? (
-            <div className="flex-1 flex flex-col items-center justify-center space-y-10 text-center">
-               <div className="space-y-3">
-                 <h2 className="text-3xl font-black text-slate-900 uppercase tracking-tighter">Initiate Analyst Wave</h2>
-                 <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Protocol: Real-Time Open Tracking Active</p>
+            <div className="flex-1 flex flex-col items-center justify-center space-y-12 text-center max-w-2xl mx-auto">
+               <div className="space-y-4">
+                 <div className="mx-auto w-20 h-20 bg-indigo-50 text-indigo-600 rounded-3xl flex items-center justify-center mb-6"><Zap size={40} /></div>
+                 <h2 className="text-4xl font-black text-slate-900 uppercase tracking-tighter">Initiate Global Batch</h2>
+                 <p className="text-[11px] font-bold text-slate-400 uppercase tracking-widest">
+                   {settings.scheduledTime ? `Scheduled for: ${new Date(settings.scheduledTime).toLocaleString()}` : 'Launching immediate wave'}
+                 </p>
                </div>
-               <div className="grid grid-cols-2 gap-4 w-full max-w-lg">
-                  <div className="bg-slate-50 p-6 rounded-2xl border border-slate-100 text-left">
-                     <p className="text-[8px] font-black text-slate-400 uppercase tracking-widest">Recipients</p>
-                     <p className="text-2xl font-black text-slate-900 tracking-tighter">{contacts.length}</p>
-                  </div>
-                  <div className="bg-slate-50 p-6 rounded-2xl border border-slate-100 text-left">
-                     <p className="text-[8px] font-black text-slate-400 uppercase tracking-widest">Analytics</p>
-                     <p className="text-xl font-black text-indigo-600 tracking-tighter uppercase">Pixel Injected</p>
+               <button onClick={() => setStatus(settings.scheduledTime ? 'waiting' : 'running')} className="w-full py-6 bg-slate-900 text-white rounded-[32px] font-black text-sm shadow-2xl active:scale-95 transition-all uppercase tracking-[0.2em] hover:bg-indigo-600">
+                 {settings.scheduledTime ? 'Confirm Schedule' : 'Start Transmission'}
+               </button>
+            </div>
+          ) : status === 'waiting' ? (
+            <div className="flex-1 flex flex-col items-center justify-center text-center space-y-10 animate-in zoom-in-95">
+               <div className="relative">
+                  <div className="w-40 h-40 rounded-full border-4 border-slate-100 border-t-indigo-500 animate-spin absolute inset-0"></div>
+                  <div className="w-40 h-40 rounded-full flex items-center justify-center bg-indigo-50 text-indigo-600">
+                    <Clock size={64} className="animate-pulse" />
                   </div>
                </div>
-               <button onClick={() => setStatus('running')} className="px-12 py-5 bg-indigo-600 text-white rounded-2xl font-black text-xs shadow-2xl active:scale-95 transition-all uppercase tracking-widest">Begin Live Dispatch</button>
+               <div className="space-y-4">
+                  <h3 className="text-2xl font-black text-slate-900 uppercase tracking-tight">Transmission on Standby</h3>
+                  <p className="text-6xl font-black text-indigo-600 tabular-nums tracking-tighter">{scheduledCountdown}</p>
+               </div>
+               <button onClick={() => setStatus('running')} className="px-10 py-4 border-2 border-slate-200 text-slate-400 rounded-2xl font-black uppercase text-[10px] tracking-widest hover:border-indigo-600 hover:text-indigo-600 transition-all">Override and Start Now</button>
             </div>
           ) : (
             <>
-              <div className="space-y-2 shrink-0">
-                <div className="flex justify-between text-[8px] font-black text-slate-400 uppercase tracking-widest px-1">
-                   <span>Sequence Progress</span>
-                   <span>{progress}%</span>
+              <div className="space-y-3 shrink-0">
+                <div className="flex justify-between items-end text-[10px] font-black text-slate-400 uppercase tracking-widest px-1">
+                   <div className="flex items-center gap-3">
+                      <span>Batch Progress: {progress}%</span>
+                      {activeNode && <span className="text-indigo-600">NODE: {activeNode.name}</span>}
+                   </div>
+                   {nextActionIn !== null && nextActionIn > 0 && <span className="text-amber-500">Wait Cycle: {nextActionIn}s</span>}
                 </div>
-                <div className="h-4 w-full bg-slate-100 rounded-full overflow-hidden border border-slate-200 p-1">
-                  <div className="h-full bg-indigo-600 rounded-full transition-all duration-300" style={{ width: `${progress}%` }} />
+                <div className="h-6 w-full bg-slate-100 rounded-2xl overflow-hidden border border-slate-200 p-1.5 shadow-inner">
+                  <div className="h-full bg-indigo-600 rounded-lg transition-all duration-700 shadow-[0_0_15px_rgba(79,70,229,0.4)]" style={{ width: `${progress}%` }} />
                 </div>
               </div>
 
-              <div className="flex-1 grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-10 overflow-hidden">
-                 <div className="bg-slate-950 rounded-3xl p-6 font-mono text-[9px] text-indigo-300 overflow-y-auto no-scrollbar space-y-2 border border-white/5 shadow-inner">
+              <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 overflow-hidden">
+                 <div className="lg:col-span-8 bg-slate-950 rounded-[40px] p-8 font-mono text-[10px] text-indigo-300 overflow-y-auto no-scrollbar space-y-3 border border-white/5 shadow-2xl">
                     {logs.map((log, i) => (
-                      <div key={i} className={`flex gap-3 opacity-90 leading-relaxed uppercase ${log.type === 'error' ? 'text-rose-400' : ''}`}>
-                         <span className="opacity-30 shrink-0">{i+1}</span>
-                         <span>{log.msg}</span>
+                      <div key={i} className={`flex gap-4 leading-relaxed uppercase ${log.type === 'error' ? 'text-rose-400' : log.type === 'success' ? 'text-emerald-400 font-bold' : log.type === 'system' ? 'text-amber-400' : 'text-indigo-300'}`}>
+                         <span className="opacity-20 shrink-0 w-8">{(logs.length - i).toString().padStart(2, '0')}</span>
+                         <span className="break-all">{log.msg}</span>
                       </div>
                     ))}
-                    {logs.length === 0 && <div className="text-slate-700 italic uppercase text-[8px] font-black tracking-widest">Establishing Satellite Link...</div>}
                  </div>
                  
-                 <div className="flex flex-col justify-center space-y-4 lg:space-y-6">
-                    <div className="p-6 bg-slate-50 rounded-[28px] border border-slate-100 shadow-sm">
-                       <p className="text-[8px] font-black text-slate-400 uppercase tracking-widest mb-1.5 flex items-center gap-2">Delivered</p>
-                       <p className="text-4xl font-black text-emerald-500 tracking-tighter">{sentCount}</p>
+                 <div className="lg:col-span-4 flex flex-col justify-between space-y-6">
+                    <div className="space-y-4">
+                       <div className="p-8 bg-white rounded-[32px] border border-slate-200 shadow-sm">
+                          <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-3">Dispatched</p>
+                          <p className="text-5xl font-black text-emerald-600 tracking-tighter">{sentCount}</p>
+                       </div>
+                       <div className="p-8 bg-white rounded-[32px] border border-slate-200 shadow-sm">
+                          <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-3">Failed/Skipped</p>
+                          <p className="text-5xl font-black text-rose-500 tracking-tighter">{failedCount}</p>
+                       </div>
                     </div>
-                    <div className="p-6 bg-slate-50 rounded-[28px] border border-slate-100 shadow-sm">
-                       <p className="text-[8px] font-black text-slate-400 uppercase tracking-widest mb-1.5 flex items-center gap-2">Bounces</p>
-                       <p className="text-4xl font-black text-rose-500 tracking-tighter">{failedCount}</p>
-                    </div>
-                    {isFinished && (
-                      <button onClick={() => onClose(true, processedContacts)} className="w-full py-6 bg-slate-900 text-white rounded-2xl font-black uppercase tracking-[0.2em] text-[10px] mt-auto active:scale-95 transition-all shadow-xl">Complete Operations</button>
-                    )}
+                    {isFinished && <button onClick={() => onClose(true, processedContacts)} className="w-full py-6 bg-slate-900 text-white rounded-[24px] font-black uppercase tracking-[0.2em] text-[10px] active:scale-95 transition-all shadow-xl hover:bg-emerald-600">Finalize Wave</button>}
                  </div>
               </div>
             </>

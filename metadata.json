@@ -1,6 +1,6 @@
 {
-  "name": "AutoMindz - Advanced Bulk Email Ecosystem",
-  "description": "A high-performance, in-house bulk email sender with AI composition, global CC/BCC support, anti-spam verified relays, and real-time open/click tracking.",
+  "name": "Automindz",
+  "description": "A high-performance bulk email finder and sender with AI composition, anti-spam verified relays, and real-time engagement tracking.",
   "requestFramePermissions": [
     "camera",
     "microphone"
